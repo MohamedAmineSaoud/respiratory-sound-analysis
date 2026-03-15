@@ -1,0 +1,8 @@
+{
+  "dataset": "AUGMENTED_INCLUDED/asthma_a_vowel",
+  "best_validation_accuracy": 84.95754144763445,
+  "final_training_accuracy": 84.91710473109583,
+  "training_time_seconds": 51.935168981552124,
+  "total_epochs_trained": 16,
+  "early_stopping_epoch": 16
+}

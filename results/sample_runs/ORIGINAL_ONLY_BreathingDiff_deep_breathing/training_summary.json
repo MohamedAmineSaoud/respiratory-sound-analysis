@@ -1,0 +1,8 @@
+{
+  "dataset": "ORIGINAL_ONLY/BreathingDiff_deep_breathing",
+  "best_validation_accuracy": 84.96076721883173,
+  "final_training_accuracy": 84.96076721883173,
+  "training_time_seconds": 48.776912689208984,
+  "total_epochs_trained": 16,
+  "early_stopping_epoch": 16
+}

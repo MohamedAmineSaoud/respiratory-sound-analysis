@@ -1,0 +1,232 @@
+---
+title: "data_cleaning"
+author: "Mohamed Amine Saoud"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, message=FALSE, warning=FALSE}
+# Clean, minimal, reproducible setup
+knitr::opts_chunk$set(echo = TRUE)
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(lubridate)
+  library(corrplot)
+  library(psych)     # mixedCor
+  library(plotly)    # optional EDA (only if you use it)
+})
+
+set.seed(123)
+```
+
+
+
+```{r}
+data <- read.csv("Data/combined_data.csv", stringsAsFactors = FALSE)
+glimpse(data)
+
+```
+
+```{r}
+data <- data %>%
+  rename(
+    age = a,
+    exposure = ep,
+    gender = g,
+    country = l_c,
+    location = l_l,
+    state = l_s,
+    risk_unknown = rU,
+    cold_symptom = cold,
+    hypertension = ht,
+    ct_scan_date = ctDate,
+    ct_scan_done = ctScan,
+    ct_severity_score = ctScore,
+    diarrhea = diarrhoea,
+    muscle_pain = mp,
+    test_type = testType,
+    test_result = test_status,
+    unknown_medical = um,
+    vaccination_status = vacc,
+    breathing_difficulty = bd,
+    other_respiratory = others_resp,
+    fatigue = ftg,
+    sore_throat = st,
+    ischemic_heart_disease = ihd,
+    other_preexisting = others_preexist,
+    chronic_lung_disease = cld
+    # NOTE: covid_status, record_date, smoker, cough, fever, loss_of_smell, diabetes,
+    # asthma, pneumonia, test_date already appear to be correctly named in your data.
+  )
+
+names(data)
+summary(data)
+
+```
+
+```{r}
+to_logical_yn <- function(x) {
+  x <- tolower(trimws(as.character(x)))
+  case_when(
+    x %in% c("true", "t", "y", "yes", "1") ~ TRUE,
+    x %in% c("false", "f", "n", "no", "0") ~ FALSE,
+    TRUE ~ NA
+  )
+}
+
+```
+```{r}
+# Age
+data$age <- as.numeric(data$age)
+data$age[is.na(data$age)] <- median(data$age, na.rm = TRUE)
+
+# Dates (IMPORTANT: base R as.Date() doesn't have errors="coerce")
+data$record_date  <- as.Date(data$record_date, format = "%Y-%m-%d")
+data$test_date    <- as.Date(data$test_date,   format = "%Y-%m-%d")
+data$ct_scan_date <- as.Date(data$ct_scan_date, format = "%Y-%m-%d")
+
+# Impute missing dates using record_date (fallback: median record_date if needed)
+if (anyNA(data$record_date)) {
+  data$record_date[is.na(data$record_date)] <- median(data$record_date, na.rm = TRUE)
+}
+data$test_date[is.na(data$test_date)] <- data$record_date[is.na(data$test_date)]
+data$ct_scan_date[is.na(data$ct_scan_date)] <- data$record_date[is.na(data$ct_scan_date)]
+
+# Binary columns → logical
+binary_cols <- c(
+  "exposure", "smoker", "cold_symptom", "hypertension", "diabetes",
+  "cough", "diarrhea", "fever", "loss_of_smell", "muscle_pain",
+  "other_respiratory", "fatigue", "sore_throat", "ischemic_heart_disease",
+  "asthma", "chronic_lung_disease", "pneumonia", "ct_scan_done",
+  "risk_unknown", "unknown_medical"
+)
+
+# Only convert columns that actually exist (avoids errors)
+binary_cols <- intersect(binary_cols, names(data))
+data[binary_cols] <- lapply(data[binary_cols], to_logical_yn)
+
+# Missing binary values → FALSE (your chosen assumption)
+for (col in binary_cols) {
+  data[[col]][is.na(data[[col]])] <- FALSE
+}
+
+# CT severity score
+data$ct_severity_score <- as.numeric(data$ct_severity_score)
+
+# If CT scan not done and score missing → 0
+data$ct_severity_score <- ifelse(!data$ct_scan_done & is.na(data$ct_severity_score),
+                                 0, data$ct_severity_score)
+
+# Remaining missing → median (among available)
+data$ct_severity_score[is.na(data$ct_severity_score)] <-
+  median(data$ct_severity_score, na.rm = TRUE)
+
+# Cap to plausible max (you used 20)
+data$ct_severity_score <- pmin(data$ct_severity_score, 20)
+
+# Factors
+factor_cols <- c("covid_status", "gender", "country", "state", "location",
+                 "test_type", "test_result", "vaccination_status")
+factor_cols <- intersect(factor_cols, names(data))
+data[factor_cols] <- lapply(data[factor_cols], as.factor)
+
+# Quick check
+str(data)
+colSums(is.na(data))
+
+```
+```{r}
+# Target: positive
+data$is_positive <- data$covid_status %in% c(
+  "positive_mild", "positive_moderate", "positive_asymp", "recovered_full"
+)
+
+# Vaccinated flag
+data$vaccinated <- data$vaccination_status %in% c("y", "p")
+
+# Group rare states (<5%) into "Other"
+if ("state" %in% names(data)) {
+  state_counts <- prop.table(table(data$state))
+  rare_states <- names(state_counts[state_counts < 0.05])
+  data$state_grouped <- factor(ifelse(data$state %in% rare_states, "Other", as.character(data$state)))
+}
+
+# Symptom count
+symptom_cols <- intersect(
+  c("cough", "fever", "loss_of_smell", "diarrhea", "muscle_pain",
+    "fatigue", "sore_throat", "cold_symptom"),
+  names(data)
+)
+data$symptom_count <- rowSums(data[symptom_cols], na.rm = TRUE)
+
+# Comorbidity count
+comorbidity_cols <- intersect(
+  c("asthma", "diabetes", "hypertension", "ischemic_heart_disease", "chronic_lung_disease"),
+  names(data)
+)
+data$comorbidity_count <- rowSums(data[comorbidity_cols], na.rm = TRUE)
+
+```
+```{r}
+key_vars <- intersect(
+  c("age", "ct_severity_score", "symptom_count", "comorbidity_count",
+    "asthma", "diabetes", "hypertension", "fever", "cough",
+    "loss_of_smell", "is_positive", "vaccinated", "ct_scan_done"),
+  names(data)
+)
+
+corr_data <- data[key_vars] %>%
+  mutate(across(where(is.logical), as.numeric))
+
+# Define continuous + binary lists that actually exist
+cont_vars <- intersect(c("age", "symptom_count", "comorbidity_count"), names(corr_data))
+bin_vars  <- intersect(c("asthma", "diabetes", "hypertension", "fever",
+                         "cough", "loss_of_smell", "is_positive",
+                         "vaccinated", "ct_scan_done"), names(corr_data))
+
+corr_result <- mixedCor(
+  data = corr_data,
+  c = cont_vars,
+  d = bin_vars,
+  use = "pairwise.complete.obs"
+)
+
+corrplot(
+  corr_result$rho,
+  method = "color",
+  type = "upper",
+  order = "hclust",
+  tl.col = "black",
+  tl.srt = 45,
+  addCoef.col = "black",
+  number.cex = 0.7,
+  title = "Correlation Matrix (Numeric + Binary)"
+)
+
+# Optional: CT-scan subset correlation (only if ct_scan_done exists)
+if ("ct_scan_done" %in% names(data)) {
+  corr_data_ct <- corr_data[data$ct_scan_done == TRUE, , drop = FALSE]
+
+  corr_result_ct <- mixedCor(
+    data = corr_data_ct,
+    c = cont_vars,
+    d = setdiff(bin_vars, "ct_scan_done"),
+    use = "pairwise.complete.obs"
+  )
+
+  corrplot(
+    corr_result_ct$rho,
+    method = "color",
+    type = "upper",
+    order = "hclust",
+    tl.col = "black",
+    tl.srt = 45,
+    addCoef.col = "black",
+    number.cex = 0.7,
+    title = "Correlation Matrix (CT Scan Subset)"
+  )
+}
+ 
+```
+

@@ -1,0 +1,8 @@
+{
+  "dataset": "ORIGINAL_ONLY/asthma_deep_coughs",
+  "best_validation_accuracy": 84.93690851735016,
+  "final_training_accuracy": 84.93690851735016,
+  "training_time_seconds": 55.376086950302124,
+  "total_epochs_trained": 17,
+  "early_stopping_epoch": 17
+}
